@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'chat_activity_preference.dart';
 
 class AuthService {
   AuthService._();
@@ -45,13 +46,22 @@ class AuthService {
     }
   }
 
-  Future<String?> signUp(String name, String email, String password) async {
+  Future<String?> signUp(
+    String name,
+    String email,
+    String password, {
+    bool aiChatActivityEnabled = false,
+  }) async {
     try {
       final credential = await _auth.createUserWithEmailAndPassword(
         email: email,
         password: password,
       );
       await credential.user?.updateDisplayName(name);
+      final uid = credential.user?.uid;
+      if (uid != null) {
+        await ChatActivityPreference.save(uid, aiChatActivityEnabled);
+      }
       await _auth.signOut();
       return null;
     } on FirebaseAuthException catch (e) {

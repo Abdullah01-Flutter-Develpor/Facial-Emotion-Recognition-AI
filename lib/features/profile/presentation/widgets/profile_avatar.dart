@@ -21,46 +21,62 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
 
   Future<void> _pickAndUpload(ImageSource source) async {
     final uid = _uid;
-    if (uid == null) return;
-
-    final file = await _picker.pickImage(
-      source: source,
-      imageQuality: 60,
-      maxWidth: 640,
-    );
-    if (file == null) return;
-
-    setState(() => _uploading = true);
+    if (uid == null || _uploading) return;
 
     try {
-      final Uint8List bytes = await file.readAsBytes();
-      final base64Image = base64Encode(bytes);
-
-      await FirebaseFirestore.instance.collection('users').doc(uid).set(
-        {
-          'photoBase64': base64Image,
-          'photoUpdatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
+      final file = await _picker.pickImage(
+        source: source,
+        imageQuality: 55,
+        maxWidth: 480,
+        maxHeight: 480,
       );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not upload photo. Try again.')),
+      if (!mounted || file == null) return;
+      setState(() => _uploading = true);
+      final Uint8List bytes = await file.readAsBytes();
+      if (bytes.length > 700 * 1024) {
+        throw StateError(
+          'The compressed profile photo is too large to upload.',
         );
       }
+      final base64Image = base64Encode(bytes);
+
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'photoBase64': base64Image,
+        'photoUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (error, stack) {
+      debugPrint('Profile photo capture or upload failed: $error\n$stack');
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Could not save the profile photo. Please try again.',
+              ),
+            ),
+          );
+      }
     } finally {
-      if (mounted) setState(() => _uploading = false);
+      if (mounted && _uploading) setState(() => _uploading = false);
     }
   }
 
   Future<void> _removePhoto() async {
     final uid = _uid;
     if (uid == null) return;
-    await FirebaseFirestore.instance.collection('users').doc(uid).set(
-      {'photoBase64': FieldValue.delete()},
-      SetOptions(merge: true),
-    );
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'photoBase64': FieldValue.delete(),
+      }, SetOptions(merge: true));
+    } catch (error, stack) {
+      debugPrint('Could not remove profile photo: $error\n$stack');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not remove the profile photo.')),
+        );
+      }
+    }
   }
 
   void _showPhotoOptions() {
@@ -76,24 +92,42 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
           children: [
             const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.camera_alt_outlined, color: Colors.white),
-              title: const Text('Take Photo', style: TextStyle(color: Colors.white)),
+              leading: const Icon(
+                Icons.camera_alt_outlined,
+                color: Colors.white,
+              ),
+              title: const Text(
+                'Take Photo',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () {
                 Navigator.pop(context);
                 _pickAndUpload(ImageSource.camera);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined, color: Colors.white),
-              title: const Text('Choose from Gallery', style: TextStyle(color: Colors.white)),
+              leading: const Icon(
+                Icons.photo_library_outlined,
+                color: Colors.white,
+              ),
+              title: const Text(
+                'Choose from Gallery',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () {
                 Navigator.pop(context);
                 _pickAndUpload(ImageSource.gallery);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-              title: const Text('Remove Photo', style: TextStyle(color: Colors.redAccent)),
+              leading: const Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.redAccent,
+              ),
+              title: const Text(
+                'Remove Photo',
+                style: TextStyle(color: Colors.redAccent),
+              ),
               onTap: () {
                 Navigator.pop(context);
                 _removePhoto();
@@ -118,17 +152,26 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
           StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
             stream: uid == null
                 ? null
-                : FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
+                : FirebaseFirestore.instance
+                      .collection('users')
+                      .doc(uid)
+                      .snapshots(),
             builder: (context, snapshot) {
-              final base64Image = snapshot.data?.data()?['photoBase64'] as String?;
+              final base64Image =
+                  snapshot.data?.data()?['photoBase64'] as String?;
 
               return CircleAvatar(
                 radius: 45,
                 backgroundColor: const Color(0xff5E60CE),
-                backgroundImage:
-                    base64Image != null ? MemoryImage(base64Decode(base64Image)) : null,
+                backgroundImage: base64Image != null
+                    ? MemoryImage(base64Decode(base64Image))
+                    : null,
                 child: base64Image == null
-                    ? const Icon(Icons.person_rounded, size: 50, color: Colors.white)
+                    ? const Icon(
+                        Icons.person_rounded,
+                        size: 50,
+                        color: Colors.white,
+                      )
                     : null,
               );
             },
@@ -143,7 +186,10 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
                 ? const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
                 : const Icon(Icons.edit, size: 14, color: Colors.white),
           ),
