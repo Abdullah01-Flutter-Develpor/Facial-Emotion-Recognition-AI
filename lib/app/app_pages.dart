@@ -63,6 +63,7 @@ class AppPages {
       initialEmail: ModalRoute.of(context)?.settings.arguments as String?,
       onSignIn: (email, password) async {
         final error = await AuthService.instance.signIn(email, password);
+        if (!context.mounted) return null;
         if (error != null) return error;
         Navigator.of(
           context,
@@ -78,8 +79,15 @@ class AppPages {
     ),
 
     AppRoutes.signUp: (context) => SignUpScreen(
-      onSignUp: AuthService.instance.signUp,
+      onSignUp: (name, email, password, enableChatActivity) =>
+          AuthService.instance.signUp(
+            name,
+            email,
+            password,
+            aiChatActivityEnabled: enableChatActivity,
+          ),
       onAccountCreated: (email) {
+        if (!context.mounted) return;
         Navigator.of(context).pushNamedAndRemoveUntil(
           AppRoutes.signIn,
           (route) => false,

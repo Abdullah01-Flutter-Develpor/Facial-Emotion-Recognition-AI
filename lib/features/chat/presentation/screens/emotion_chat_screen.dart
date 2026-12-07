@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'package:demo_app/core/services/ai_chat_diagnostics.dart';
 import 'package:demo_app/core/services/chat_history_store.dart';
+import 'package:demo_app/core/services/chat_activity_preference.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'ai_chat_activity_screen.dart';
 import 'package:demo_app/features/emotion_result/models/emotion_analysis.dart';
 
@@ -33,6 +35,8 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
   late ChatSession _chat;
   bool _sending = false;
   bool _loading = true;
+  bool _activityPreferenceLoaded = false;
+  bool _activityEnabled = false;
   String? _retryText;
   String _streamingText = '';
   int _messageRevision = 0;
@@ -48,9 +52,10 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
               '${analysis.emotion}, model score ${(analysis.confidence * 100).round()}%. '
               'This is uncertain and does not measure actual feelings.';
     _model = FirebaseAI.googleAI().generativeModel(
-      model: 'gemini-3.1-flash-lite',
+      model: 'gemini-3.5-flash-lite',
       systemInstruction: Content.system(
         'You are a kind, practical emotional-wellbeing reflection assistant in EmoSense AI. '
+        'Write in concise, natural plain text. Do not use Markdown, asterisks, or heading markers. '
         'Offer short, non-judgmental support and simple everyday coping ideas. Never diagnose, '
         'provide medical treatment, or claim a facial expression reveals a true feeling. '
         'Encourage professional or emergency help when the user describes serious risk.'
@@ -63,6 +68,41 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
     );
     _chat = _model.startChat();
     _loadHistory();
+    _loadActivityPreference();
+  }
+
+  Future<void> _loadActivityPreference() async {
+    final enabled = await ChatActivityPreference.load(
+      FirebaseAuth.instance.currentUser?.uid,
+    );
+    if (!mounted) return;
+    setState(() {
+      _activityEnabled = enabled;
+      _activityPreferenceLoaded = true;
+    });
+  }
+
+  String _plainText(String value) {
+    final withoutAsterisks = value.replaceAll('**', '').replaceAll('*', '');
+    return withoutAsterisks
+        .split('\n')
+        .map((line) {
+          final candidate = line.trimLeft();
+          var headingLength = 0;
+          while (headingLength < 6 &&
+              headingLength < candidate.length &&
+              candidate.codeUnitAt(headingLength) == 35) {
+            headingLength++;
+          }
+          if (headingLength > 0 &&
+              (headingLength == candidate.length ||
+                  candidate[headingLength] == ' ')) {
+            return candidate.substring(headingLength).trimLeft();
+          }
+          return line;
+        })
+        .join('\n')
+        .trim();
   }
 
   Future<void> _loadHistory() async {
@@ -108,6 +148,9 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
         _retryText = unansweredUserTurn;
         unansweredUserTurn = null;
       }
+    }
+    if (contents.length > 30) {
+      contents.removeRange(0, contents.length - 30);
     }
     _retryText ??= unansweredUserTurn;
     _chat = _model.startChat(history: contents);
@@ -163,33 +206,47 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
         );
     });
     try {
-      final stream = _chat
-          .sendMessageStream(Content.text(text))
-          .timeout(
-            const Duration(seconds: 45),
-            onTimeout: (sink) => sink.addError(
-              TimeoutException('No response received within 45 seconds.'),
+      final stream = StreamIterator(
+        _chat.sendMessageStream(Content.text(text)),
+      );
+      const responseDeadline = Duration(seconds: 25);
+      try {
+        while (true) {
+          final remaining = responseDeadline - timer.elapsed;
+          if (remaining <= Duration.zero) {
+            throw TimeoutException(
+              'The assistant did not finish within 25 seconds.',
+            );
+          }
+          final hasNext = await stream.moveNext().timeout(
+            remaining,
+            onTimeout: () => throw TimeoutException(
+              'The assistant did not finish within 25 seconds.',
             ),
           );
-      await for (final chunk in stream) {
-        final part = chunk.text;
-        if (part == null || part.isEmpty) continue;
-        reply += part;
-        if (!receivedFirstText) {
-          receivedFirstText = true;
-          waitingNotice.cancel();
-          unawaited(
-            AiChatDiagnostics.record(
-              'First text received',
-              detail: '${timer.elapsedMilliseconds} ms after sending',
-            ),
-          );
+          if (!hasNext) break;
+          final chunk = stream.current;
+          final part = chunk.text;
+          if (part == null || part.isEmpty) continue;
+          reply += part;
+          if (!receivedFirstText) {
+            receivedFirstText = true;
+            waitingNotice.cancel();
+            unawaited(
+              AiChatDiagnostics.record(
+                'First text received',
+                detail: '${timer.elapsedMilliseconds} ms after sending',
+              ),
+            );
+          }
+          if (!mounted) return;
+          setState(() => _streamingText = _plainText(reply));
+          _scrollToBottom();
         }
-        if (!mounted) return;
-        setState(() => _streamingText = reply);
-        _scrollToBottom();
+      } finally {
+        unawaited(stream.cancel());
       }
-      reply = reply.trim();
+      reply = _plainText(reply);
       if (reply.isEmpty) throw StateError('The model returned no text.');
       try {
         await _history.add('model', reply);
@@ -224,27 +281,27 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
         AiChatDiagnostics.record(
           'Request failed',
           detail:
-              '${error.runtimeType} · ${networkIssue ? 'network or timeout' : 'service error'} · ${timer.elapsedMilliseconds} ms',
+              '${error.runtimeType}: $error · ${timer.elapsedMilliseconds} ms',
         ),
       );
       if (reply.trim().isNotEmpty) {
-        final partial = reply.trim();
+        final partial = _plainText(reply);
         try {
           await _history.add('model', partial);
         } catch (_) {}
         if (!mounted) return;
         setState(() => _messages.add(_ChatMessage(partial, false)));
       }
-      const fallback =
-          'I’m here with you. Try one slow breath, then name one thing you can see, one sound you can hear, and one thing you can feel. You can try your message again whenever you’re ready.';
+      final failureNotice =
+          'Gemini could not complete this reply (${error.runtimeType}). Tap Retry to try again.';
       try {
-        await _history.add('local', fallback, localFallback: true);
+        await _history.add('local', failureNotice, localFallback: true);
       } catch (storageError) {
-        debugPrint('Could not store local chat support: $storageError');
+        debugPrint('Could not store chat failure notice: $storageError');
       }
       if (!mounted) return;
       setState(() {
-        _messages.add(_ChatMessage(fallback, false, localFallback: true));
+        _messages.add(_ChatMessage(failureNotice, false, localFallback: true));
         _streamingText = '';
         _retryText = text;
       });
@@ -254,8 +311,8 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
           SnackBar(
             content: Text(
               networkIssue
-                  ? 'Connection issue. Check your internet and try again.'
-                  : 'The reply could not finish. Please try again.',
+                  ? 'Gemini request timed out or lost its connection.'
+                  : 'Gemini returned an error (${error.runtimeType}).',
             ),
             behavior: SnackBarBehavior.floating,
             action: SnackBarAction(label: 'Retry', onPressed: () => _retry()),
@@ -304,15 +361,16 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
         style: GoogleFonts.poppins(fontSize: 19, fontWeight: FontWeight.w600),
       ),
       actions: [
-        IconButton(
-          tooltip: 'AI chat activity log',
-          icon: const Icon(Icons.receipt_long_outlined),
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const AiChatActivityScreen(),
+        if (_activityPreferenceLoaded && _activityEnabled)
+          IconButton(
+            tooltip: 'AI chat activity log',
+            icon: const Icon(Icons.receipt_long_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AiChatActivityScreen(),
+              ),
             ),
           ),
-        ),
       ],
     ),
     body: SafeArea(
@@ -408,7 +466,9 @@ class _EmotionChatScreenState extends State<EmotionChatScreen> {
                                 borderRadius: BorderRadius.circular(17),
                               ),
                               child: Text(
-                                message.text,
+                                message.fromUser
+                                    ? message.text
+                                    : _plainText(message.text),
                                 style: GoogleFonts.poppins(
                                   color: Colors.white,
                                   fontSize: 12,

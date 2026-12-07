@@ -5,7 +5,12 @@ import 'package:demo_app/features/auth/presentation/widgets/auth_text_field.dart
 import 'package:flutter/material.dart';
 
 class SignUpScreen extends StatefulWidget {
-  final Future<String?> Function(String name, String email, String password)?
+  final Future<String?> Function(
+    String name,
+    String email,
+    String password,
+    bool enableChatActivity,
+  )?
   onSignUp;
   final ValueChanged<String>? onAccountCreated;
   final VoidCallback? onSignIn;
@@ -28,6 +33,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
   bool _agreedToTerms = false;
+  bool _enableChatActivity = false;
   bool _isLoading = false;
 
   @override
@@ -83,6 +89,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           _nameController.text.trim(),
           _emailController.text.trim(),
           _passwordController.text,
+          _enableChatActivity,
         );
       } else {
         await Future.delayed(const Duration(milliseconds: 600));
@@ -171,6 +178,21 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   validator: _validateConfirm,
                 ),
                 const SizedBox(height: 16),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _enableChatActivity,
+                  onChanged: (value) =>
+                      setState(() => _enableChatActivity = value),
+                  title: Text(
+                    'Enable AI Chat Activity',
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
+                  subtitle: Text(
+                    'Keep a local log of chat request times and errors.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

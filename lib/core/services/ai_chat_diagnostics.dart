@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'chat_activity_preference.dart';
 
 /// Stores local AI request timings and outcomes without recording chat content.
 class AiChatDiagnostics {
@@ -8,6 +11,10 @@ class AiChatDiagnostics {
 
   static Future<void> record(String event, {String? detail}) async {
     try {
+      final enabled = await ChatActivityPreference.load(
+        FirebaseAuth.instance.currentUser?.uid,
+      );
+      if (!enabled) return;
       final preferences = await SharedPreferences.getInstance();
       final entries = _decode(preferences.getString(_key));
       entries.add({
